@@ -1,5 +1,9 @@
 import os
+import signal
+import shutil
 import subprocess
+import shlex
+import sys
 import time
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -14,6 +18,7 @@ class CommandExecutionResult:
         stderr: str,
         duration_ms: float,
         timed_out: bool = False,
+        interrupted: bool = False,
     ):
         self.command = command
         self.exit_code = exit_code
@@ -21,6 +26,7 @@ class CommandExecutionResult:
         self.stderr = stderr
         self.duration_ms = duration_ms
         self.timed_out = timed_out
+        self.interrupted = interrupted
 
     @property
     def success(self) -> bool:
@@ -47,7 +53,12 @@ class CommandExecutor:
             os.environ.get("ANTHROPIC_API_KEY"),
             os.environ.get("GEMINI_API_KEY"),
             os.environ.get("GROQ_API_KEY"),
+            os.environ.get("OPENROUTER_API_KEY"),
         ]
+        sensitive_keys.extend(
+            value for name, value in os.environ.items()
+            if any(marker in name.upper() for marker in ("API_KEY", "ACCESS_TOKEN", "CLIENT_SECRET", "PASSWORD"))
+        )
         sanitized = text
         for secret in sensitive_keys:
             if secret and len(secret) > 8:
@@ -71,12 +82,33 @@ class CommandExecutor:
         if env_overrides:
             env.update(env_overrides)
 
-        # On Windows, wrap in powershell or cmd if shell=True
+        # Prefer the project's virtual environment; otherwise use Kodra's active
+        # interpreter to avoid Windows Store aliases and unrelated PATH Python.
+        command_to_run = command
         use_shell = True
+        try:
+            parts = shlex.split(command, posix=True)
+        except ValueError:
+            parts = []
+        # Preserve shell semantics for approved compound commands such as
+        # ``python -m pytest && python -m compileall``. Rewriting those to an
+        # argv process would pass operators literally to Python.
+        has_shell_operators = self._has_shell_operators(command)
+        if (parts and not has_shell_operators
+                and Path(parts[0]).name.lower() in {"python", "python.exe", "python3", "python3.exe"}):
+            project_python = self._project_python()
+            parts[0] = project_python
+            command_to_run = parts
+            use_shell = False
 
         try:
+            popen_options = {}
+            if os.name == "nt":
+                popen_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            else:
+                popen_options["start_new_session"] = True
             process = subprocess.Popen(
-                command,
+                command_to_run,
                 cwd=str(self.workspace_root),
                 shell=use_shell,
                 stdout=subprocess.PIPE,
@@ -85,6 +117,7 @@ class CommandExecutor:
                 encoding="utf-8",
                 errors="replace",
                 env=env,
+                **popen_options,
             )
 
             try:
@@ -99,7 +132,7 @@ class CommandExecutor:
                     timed_out=False,
                 )
             except subprocess.TimeoutExpired:
-                process.kill()
+                self._kill_process_tree(process)
                 stdout, stderr = process.communicate()
                 duration_ms = (time.perf_counter() - start_time) * 1000.0
                 return CommandExecutionResult(
@@ -109,6 +142,18 @@ class CommandExecutor:
                     stderr=f"Command timed out after {timeout} seconds.\n{self._sanitize_output(stderr)}",
                     duration_ms=round(duration_ms, 2),
                     timed_out=True,
+                )
+            except KeyboardInterrupt:
+                self._kill_process_tree(process)
+                process.communicate()
+                duration_ms = (time.perf_counter() - start_time) * 1000.0
+                return CommandExecutionResult(
+                    command=command,
+                    exit_code=-1,
+                    stdout="",
+                    stderr="Command interrupted by user.",
+                    duration_ms=round(duration_ms, 2),
+                    interrupted=True,
                 )
 
         except Exception as exc:
@@ -121,3 +166,59 @@ class CommandExecutor:
                 duration_ms=round(duration_ms, 2),
                 timed_out=False,
             )
+
+    def _project_python(self) -> str:
+        candidates = (
+            self.workspace_root / ".venv" / "Scripts" / "python.exe",
+            self.workspace_root / "venv" / "Scripts" / "python.exe",
+            self.workspace_root / ".venv" / "bin" / "python",
+            self.workspace_root / "venv" / "bin" / "python",
+        )
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate)
+        available = shutil.which("python")
+        if available and "WindowsApps" not in available:
+            return available
+        return sys.executable
+
+    @staticmethod
+    def _has_shell_operators(command: str) -> bool:
+        quote = None
+        escaped = False
+        for char in command:
+            if escaped:
+                escaped = False
+                continue
+            if char == "\\" and quote == '"':
+                escaped = True
+                continue
+            if char in ("'", '"'):
+                if quote is None:
+                    quote = char
+                elif quote == char:
+                    quote = None
+                continue
+            if quote is None and char in "&|;<>`":
+                return True
+        return False
+
+    @staticmethod
+    def _kill_process_tree(process: subprocess.Popen) -> None:
+        if os.name == "nt":
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except (OSError, subprocess.SubprocessError):
+                process.kill()
+        else:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass

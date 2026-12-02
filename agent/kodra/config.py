@@ -10,14 +10,16 @@ class Settings(BaseModel):
     workspace_root: Path = Field(
         default_factory=lambda: Path(os.environ.get("KODRA_WORKSPACE", Path(__file__).resolve().parent.parent.parent))
     )
-    provider: str = Field(default_factory=lambda: os.environ.get("KODRA_PROVIDER", "mock"))
-    model: Optional[str] = Field(default=None)
+    provider: str = Field(default_factory=lambda: os.environ.get("KODRA_PROVIDER", "gemini"))
+    model: Optional[str] = Field(default_factory=lambda: os.environ.get("KODRA_MODEL"))
     
     # API Keys / endpoints
     openai_api_key: Optional[str] = Field(default_factory=lambda: os.environ.get("OPENAI_API_KEY"))
     anthropic_api_key: Optional[str] = Field(default_factory=lambda: os.environ.get("ANTHROPIC_API_KEY"))
     gemini_api_key: Optional[str] = Field(default_factory=lambda: os.environ.get("GEMINI_API_KEY"))
     groq_api_key: Optional[str] = Field(default_factory=lambda: os.environ.get("GROQ_API_KEY"))
+    openrouter_api_key: Optional[str] = Field(default_factory=lambda: os.environ.get("OPENROUTER_API_KEY"))
+    opencode_api_key: Optional[str] = Field(default_factory=lambda: os.environ.get("OPENCODE_API_KEY"))
     ollama_host: str = Field(default_factory=lambda: os.environ.get("OLLAMA_HOST", "http://localhost:11434"))
 
     # Security & Policy settings

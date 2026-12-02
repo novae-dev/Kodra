@@ -16,6 +16,8 @@ import type {
 } from "./types";
 import "./App.css";
 
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+
 export function App() {
   // Project & Workspace state
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
@@ -77,8 +79,8 @@ export function App() {
       setCode(content);
       setSavedCode(content);
       addLog("info", `Opened ${path}`);
-    } catch (err: any) {
-      addLog("error", `Cannot open ${path}: ${err.message}`);
+    } catch (err: unknown) {
+      addLog("error", `Cannot open ${path}: ${errorMessage(err)}`);
     }
   }, [addLog]);
 
@@ -101,7 +103,7 @@ export function App() {
       setFiles(projData.files || []);
       setAgents(agentList);
       setHistory(taskHistory);
-      if (cfg.provider) {
+      if (typeof cfg.provider === "string") {
         setActiveProvider(cfg.provider);
       }
 
@@ -114,14 +116,18 @@ export function App() {
           void openFile(preferred);
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setConnected(false);
-      addLog("error", `Failed to connect to backend: ${err.message}`);
+      addLog("error", `Failed to connect to backend: ${errorMessage(err)}`);
     }
   }, [activeFile, addLog, openFile]);
 
   useEffect(() => {
-    void loadWorkspace();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadWorkspace();
+    });
+    return () => { cancelled = true; };
   }, [loadWorkspace]);
 
   // Save active file handler
@@ -132,8 +138,8 @@ export function App() {
       await KodraApi.writeFile(activeFile, code);
       setSavedCode(code);
       addLog("success", `Saved changes to ${activeFile}`);
-    } catch (err: any) {
-      addLog("error", `Save failed for ${activeFile}: ${err.message}`);
+    } catch (err: unknown) {
+      addLog("error", `Save failed for ${activeFile}: ${errorMessage(err)}`);
     } finally {
       setIsSaving(false);
     }
@@ -169,11 +175,12 @@ export function App() {
       setSelectedStepIds(new Set(plan.steps.map((s) => s.id)));
       addLog("success", `Plan formulated: ${plan.summary} (${plan.steps.length} operations)`);
 
-      if (plan.metadata?.validation_warnings?.length > 0) {
-        addLog("stderr", `Policy notice: ${plan.metadata.validation_warnings.join("; ")}`);
+      const warnings = plan.metadata?.validation_warnings;
+      if (Array.isArray(warnings) && warnings.length > 0) {
+        addLog("stderr", `Policy notice: ${warnings.map(String).join("; ")}`);
       }
-    } catch (err: any) {
-      addLog("error", `Planning failed: ${err.message}`);
+    } catch (err: unknown) {
+      addLog("error", `Planning failed: ${errorMessage(err)}`);
     } finally {
       setIsGeneratingPlan(false);
     }
@@ -227,8 +234,8 @@ export function App() {
           // File may have been deleted or moved
         }
       }
-    } catch (err: any) {
-      addLog("error", `Execution engine error: ${err.message}`);
+    } catch (err: unknown) {
+      addLog("error", `Execution engine error: ${errorMessage(err)}`);
     } finally {
       setIsExecuting(false);
     }
@@ -244,8 +251,8 @@ export function App() {
       setCurrentPlan(repairPlan);
       setSelectedStepIds(new Set(repairPlan.steps.map((s) => s.id)));
       addLog("success", `Self-healing plan generated: ${repairPlan.summary}`);
-    } catch (err: any) {
-      addLog("error", `Self-healing analysis failed: ${err.message}`);
+    } catch (err: unknown) {
+      addLog("error", `Self-healing analysis failed: ${errorMessage(err)}`);
     } finally {
       setIsGeneratingPlan(false);
     }
@@ -267,8 +274,8 @@ export function App() {
         { id: `msg-${Date.now()}-ai`, sender: "kodra", text: reply },
       ]);
       addLog("info", `Kodra AI Reply received.`);
-    } catch (err: any) {
-      addLog("error", `Chat failed: ${err.message}`);
+    } catch (err: unknown) {
+      addLog("error", `Chat failed: ${errorMessage(err)}`);
     }
   };
 
@@ -366,7 +373,7 @@ export function App() {
         </div>
         <div className="status-right">
           <span>Provider: {activeProvider.toUpperCase()}</span>
-          <span>Kodra 0.2.0</span>
+          <span>Kodra 0.3.0</span>
         </div>
       </footer>
 

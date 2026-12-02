@@ -71,6 +71,22 @@ def test_plan_runner_requires_approval(tmp_path):
     assert res.step_results[0].status == StepStatus.SKIPPED
 
 
+def test_create_file_refuses_to_overwrite_existing_file(tmp_path):
+    existing = tmp_path / "important.txt"
+    existing.write_text("keep this", encoding="utf-8")
+    runner = PlanRunner(tmp_path)
+    plan = ExecutionPlan(
+        task="Write file", summary="Write file", steps=[PlanStep(
+            id="overwrite", title="Create existing file", operation=OperationType.CREATE_FILE,
+            path="important.txt", content="replace it", requires_approval=True,
+        )],
+    )
+    result = runner.execute_plan(plan, auto_approve=True)
+    assert not result.success
+    assert "Refusing to overwrite" in (result.error or "")
+    assert existing.read_text(encoding="utf-8") == "keep this"
+
+
 def test_plan_runner_failure_halting(tmp_path):
     runner = PlanRunner(tmp_path)
 

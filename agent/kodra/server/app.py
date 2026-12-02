@@ -16,7 +16,7 @@ from kodra.providers.factory import ProviderFactory
 from kodra.agents.orchestrator import LeadOrchestrator
 
 
-app = FastAPI(title="Kodra Autonomous AI Coding Agent", version="0.2.0")
+app = FastAPI(title="Kodra Autonomous AI Coding Agent", version="0.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -56,10 +56,13 @@ class WorkspaceSwitchRequest(BaseModel):
 class ConfigUpdateRequest(BaseModel):
     provider: Optional[str] = None
     model: Optional[str] = None
+    api_key: Optional[str] = None
+    remove_api_key: bool = False
     openai_api_key: Optional[str] = None
     anthropic_api_key: Optional[str] = None
     gemini_api_key: Optional[str] = None
     groq_api_key: Optional[str] = None
+    openrouter_api_key: Optional[str] = None
     ollama_host: Optional[str] = None
 
 
@@ -93,7 +96,7 @@ def root():
     return {
         "name": "Kodra Agent",
         "status": "online",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "active_workspace": str(settings.workspace_root),
         "active_provider": settings.provider,
     }
@@ -188,10 +191,7 @@ def get_config():
         "model": settings.model,
         "workspace_root": str(settings.workspace_root),
         "ollama_host": settings.ollama_host,
-        "has_openai_key": bool(settings.openai_api_key),
-        "has_anthropic_key": bool(settings.anthropic_api_key),
-        "has_gemini_key": bool(settings.gemini_api_key),
-        "has_groq_key": bool(settings.groq_api_key),
+        "providers": ProviderFactory.diagnostics(),
         "project_config": cfg.dict(),
     }
 
@@ -200,16 +200,37 @@ def get_config():
 def update_config(req: ConfigUpdateRequest):
     if req.provider:
         settings.provider = req.provider
-    if req.model is not None:
-        settings.model = req.model
-    if req.openai_api_key is not None:
-        settings.openai_api_key = req.openai_api_key
-    if req.anthropic_api_key is not None:
-        settings.anthropic_api_key = req.anthropic_api_key
-    if req.gemini_api_key is not None:
-        settings.gemini_api_key = req.gemini_api_key
-    if req.groq_api_key is not None:
-        settings.groq_api_key = req.groq_api_key
+    if "model" in req.model_fields_set:
+        settings.model = req.model or None
+    # Keep hosted credentials in Windows Credential Manager. Legacy field names
+    # are accepted for older desktop clients but are immediately persisted there.
+    provider_keys = {
+        "openai": ("OPENAI_API_KEY", "openai_api_key"),
+        "anthropic": ("ANTHROPIC_API_KEY", "anthropic_api_key"),
+        "gemini": ("GEMINI_API_KEY", "gemini_api_key"),
+        "groq": ("GROQ_API_KEY", "groq_api_key"),
+        "openrouter": ("OPENROUTER_API_KEY", "openrouter_api_key"),
+        "opencode": ("OPENCODE_API_KEY", "opencode_api_key"),
+    }
+    selected_provider = (req.provider or settings.provider).lower()
+    credential_values = {
+        "api_key": req.api_key,
+        "openai_api_key": req.openai_api_key,
+        "anthropic_api_key": req.anthropic_api_key,
+        "gemini_api_key": req.gemini_api_key,
+        "groq_api_key": req.groq_api_key,
+        "openrouter_api_key": req.openrouter_api_key,
+    }
+    key_config = provider_keys.get(selected_provider)
+    if key_config and (req.remove_api_key or any(value is not None for value in credential_values.values())):
+        from kodra.credentials import delete_credential, set_credential
+        legacy_attr = key_config[1]
+        secret = credential_values.get(legacy_attr) or req.api_key
+        if req.remove_api_key:
+            delete_credential(selected_provider)
+        elif secret:
+            set_credential(selected_provider, secret)
+        setattr(settings, legacy_attr, None)
     if req.ollama_host is not None:
         settings.ollama_host = req.ollama_host
 
@@ -241,7 +262,7 @@ def chat(payload: dict):
     try:
         reply = provider.chat(message, full_ctx)
     except Exception as exc:
-        reply = f"Kodra Agent received: '{message}'. Note: Provider notice: {str(exc)}"
+        raise HTTPException(status_code=502, detail=f"{provider.name} request failed: {exc}") from exc
 
     return {"reply": reply}
 

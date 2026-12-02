@@ -65,7 +65,7 @@ export class KodraApi {
     }
   }
 
-  static async generatePlan(task: string, multiAgent = false, context: Record<string, any> = {}): Promise<ExecutionPlan> {
+  static async generatePlan(task: string, multiAgent = false, context: Record<string, unknown> = {}): Promise<ExecutionPlan> {
     const res = await fetch(`${BASE_URL}/plan`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -144,13 +144,13 @@ export class KodraApi {
     return data.agents || [];
   }
 
-  static async getConfig(): Promise<Record<string, any>> {
+  static async getConfig(): Promise<Record<string, unknown>> {
     const res = await fetch(`${BASE_URL}/config`);
     if (!res.ok) throw new Error("Failed to fetch config");
     return res.json();
   }
 
-  static async updateConfig(payload: Record<string, any>): Promise<void> {
+  static async updateConfig(payload: Record<string, unknown>): Promise<void> {
     const res = await fetch(`${BASE_URL}/config`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -159,7 +159,7 @@ export class KodraApi {
     if (!res.ok) throw new Error("Failed to update config");
   }
 
-  static async sendChat(message: string, context: Record<string, any> = {}): Promise<string> {
+  static async sendChat(message: string, context: Record<string, unknown> = {}): Promise<string> {
     const res = await fetch(`${BASE_URL}/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

@@ -37,6 +37,8 @@ BLOCKED_DIRECTORIES = {
     ".venv",
     "venv",
     "node_modules",
+    ".aws",
+    ".ssh",
 }
 
 
@@ -68,8 +70,11 @@ class SecurityPolicy:
         # Check blocked directory segments
         rel_parts = target.relative_to(self.workspace_root).parts
         for part in rel_parts:
-            if part in BLOCKED_DIRECTORIES:
+            if part.lower() in BLOCKED_DIRECTORIES:
                 raise SecurityViolation(f"Access to protected directory '{part}' is blocked")
+
+        if target.name.lower() in SENSITIVE_FILES or target.name.lower().startswith(".env."):
+            raise SecurityViolation(f"Access to sensitive file '{target.name}' is blocked")
 
         return target
 
@@ -85,6 +90,9 @@ class SecurityPolicy:
         for pattern in BLOCKED_COMMAND_PATTERNS:
             if re.search(pattern, cmd, re.IGNORECASE):
                 return False, f"Command matches blocked dangerous pattern: {pattern}", RiskLevel.HIGH
+
+        if re.search(r"(?:&&|\|\||[;&|<>`])", cmd):
+            return True, "Shell operators raise command risk", RiskLevel.HIGH
 
         # Analyze risk level
         low_risk_prefixes = ("pytest", "npm test", "npm run", "python -m pytest", "git status", "git diff", "dir", "ls", "echo")
@@ -102,6 +110,7 @@ class SecurityPolicy:
         if step.operation in (
             OperationType.CREATE_FILE,
             OperationType.MODIFY_FILE,
+            OperationType.REPLACE_TEXT,
             OperationType.DELETE_FILE,
             OperationType.CREATE_DIR,
         ):
@@ -109,7 +118,18 @@ class SecurityPolicy:
                 violations.append(f"Step '{step.title}': Path must be provided for {step.operation}")
             else:
                 try:
-                    self.sanitize_path(step.path)
+                    target = self.sanitize_path(step.path)
+                    if step.operation == OperationType.CREATE_FILE and target.exists():
+                        step.risk_level = RiskLevel.HIGH
+                        step.requires_approval = True
+                    if step.operation == OperationType.MODIFY_FILE:
+                        step.requires_approval = True
+                        if not target.is_file():
+                            violations.append(f"Step '{step.title}': modify_file target must already exist")
+                    if step.operation == OperationType.REPLACE_TEXT:
+                        step.requires_approval = True
+                        if not target.is_file():
+                            violations.append(f"Step '{step.title}': replace_text target must already exist")
                 except SecurityViolation as exc:
                     violations.append(f"Step '{step.title}': {str(exc)}")
 
@@ -118,9 +138,14 @@ class SecurityPolicy:
                 step.requires_approval = True
 
             filename = Path(step.path or "").name
-            if filename in SENSITIVE_FILES and step.operation in (OperationType.MODIFY_FILE, OperationType.DELETE_FILE):
+            if filename.lower() in SENSITIVE_FILES or filename.lower().startswith(".env."):
                 step.risk_level = RiskLevel.HIGH
                 step.requires_approval = True
+
+            if step.operation == OperationType.REPLACE_TEXT and not step.search_text:
+                violations.append(f"Step '{step.title}': search_text must be provided for replace_text")
+            if step.operation == OperationType.REPLACE_TEXT and step.replacement_text is None:
+                violations.append(f"Step '{step.title}': replacement_text must be provided for replace_text")
 
         elif step.operation == OperationType.RUN_COMMAND:
             if not step.command:
@@ -142,6 +167,18 @@ class SecurityPolicy:
         all_violations: List[str] = []
         if not plan.steps:
             all_violations.append("Plan must contain at least one step")
+
+        positions = {}
+        for index, step in enumerate(plan.steps):
+            if step.id in positions:
+                all_violations.append(f"Plan contains duplicate step ID '{step.id}'")
+            positions[step.id] = index
+        for index, step in enumerate(plan.steps):
+            for dependency in step.depends_on:
+                if dependency not in positions:
+                    all_violations.append(f"Step '{step.title}' depends on unknown step '{dependency}'")
+                elif positions[dependency] >= index:
+                    all_violations.append(f"Step '{step.title}' must follow prerequisite '{dependency}'")
 
         for step in plan.steps:
             step_violations = self.validate_step(step)

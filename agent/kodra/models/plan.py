@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, ConfigDict
 class OperationType(str, Enum):
     CREATE_FILE = "create_file"
     MODIFY_FILE = "modify_file"
+    REPLACE_TEXT = "replace_text"
     DELETE_FILE = "delete_file"
     CREATE_DIR = "create_dir"
     RUN_COMMAND = "run_command"
@@ -47,7 +48,10 @@ class PlanStep(BaseModel):
     operation: OperationType
     path: Optional[str] = None
     content: Optional[str] = None
+    search_text: Optional[str] = None
+    replacement_text: Optional[str] = None
     command: Optional[str] = None
+    depends_on: List[str] = Field(default_factory=list)
     risk_level: RiskLevel = RiskLevel.LOW
     requires_approval: bool = True
     approved: bool = False
@@ -77,6 +81,7 @@ class StepResult(BaseModel):
     error: Optional[str] = None
     exit_code: Optional[int] = None
     duration_ms: float = 0.0
+    interrupted: bool = False
 
 
 class ExecutionResult(BaseModel):

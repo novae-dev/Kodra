@@ -46,6 +46,10 @@ class PlanRunner:
                 )
 
             if step.operation == OperationType.CREATE_FILE:
+                if self.fs.file_exists(step.path or ""):
+                    raise FileExistsError(
+                        f"Refusing to overwrite existing file '{step.path}'. Use modify_file after reviewing its contents."
+                    )
                 target = self.fs.create_file(step.path or "", step.content or "")
                 step.status = StepStatus.SUCCESS
                 duration_ms = (time.perf_counter() - start_time) * 1000.0
@@ -64,6 +68,17 @@ class PlanRunner:
                     step_id=step.id,
                     status=StepStatus.SUCCESS,
                     output=f"Modified file: {step.path} ({len(step.content or '')} chars)",
+                    duration_ms=round(duration_ms, 2),
+                )
+
+            elif step.operation == OperationType.REPLACE_TEXT:
+                self.fs.replace_text(step.path or "", step.search_text or "", step.replacement_text or "")
+                step.status = StepStatus.SUCCESS
+                duration_ms = (time.perf_counter() - start_time) * 1000.0
+                return StepResult(
+                    step_id=step.id,
+                    status=StepStatus.SUCCESS,
+                    output=f"Applied exact replacement in {step.path}",
                     duration_ms=round(duration_ms, 2),
                 )
 
@@ -100,6 +115,7 @@ class PlanRunner:
                         output=cmd_res.combined_output or "Command completed with exit code 0.",
                         exit_code=cmd_res.exit_code,
                         duration_ms=round(duration_ms, 2),
+                        interrupted=cmd_res.interrupted,
                     )
                 else:
                     step.status = StepStatus.FAILED
@@ -111,6 +127,7 @@ class PlanRunner:
                         error=err_msg,
                         exit_code=cmd_res.exit_code,
                         duration_ms=round(duration_ms, 2),
+                        interrupted=cmd_res.interrupted,
                     )
 
             else:
@@ -156,8 +173,19 @@ class PlanRunner:
         plan.status = PlanStatus.EXECUTING
         results: List[StepResult] = []
         overall_success = True
+        successful_step_ids: Set[str] = set()
 
         for step in plan.steps:
+            unmet_dependencies = set(step.depends_on) - successful_step_ids
+            if unmet_dependencies:
+                step.status = StepStatus.SKIPPED
+                overall_success = False
+                results.append(StepResult(
+                    step_id=step.id,
+                    status=StepStatus.SKIPPED,
+                    output="Step skipped because prerequisites did not complete: " + ", ".join(sorted(unmet_dependencies)),
+                ))
+                continue
             # Check approval
             is_approved = (
                 auto_approve
@@ -168,6 +196,7 @@ class PlanRunner:
 
             if not is_approved:
                 step.status = StepStatus.SKIPPED
+                overall_success = False
                 results.append(
                     StepResult(
                         step_id=step.id,
@@ -181,6 +210,8 @@ class PlanRunner:
             step.approved = True
             res = self.execute_step(step)
             results.append(res)
+            if res.status == StepStatus.SUCCESS:
+                successful_step_ids.add(step.id)
 
             if res.status == StepStatus.FAILED:
                 overall_success = False

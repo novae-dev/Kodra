@@ -1,8 +1,10 @@
+import importlib
 from fastapi.testclient import TestClient
 from kodra.server.app import app
 from kodra.config import settings
 
 client = TestClient(app)
+server_module = importlib.import_module("kodra.server.app")
 
 
 def test_root_and_health(tmp_path):
@@ -71,3 +73,31 @@ def test_plan_generate_execute_lifecycle(tmp_path):
     hist_res = client.get("/history")
     assert hist_res.status_code == 200
     assert len(hist_res.json()["history"]) >= 1
+
+
+def test_chat_provider_failure_is_an_http_error_not_a_fake_success(monkeypatch, tmp_path):
+    settings.set_workspace(tmp_path)
+
+    class BrokenProvider:
+        name = "gemini"
+
+        def chat(self, message, context):
+            raise RuntimeError("quota exhausted")
+
+    monkeypatch.setattr(server_module.ProviderFactory, "get_provider", lambda: BrokenProvider())
+    response = client.post("/chat", json={"message": "Explain this project"})
+    assert response.status_code == 502
+    assert "quota exhausted" in response.json()["detail"]
+    assert "reply" not in response.json()
+
+
+def test_config_stores_provider_key_without_returning_it(monkeypatch):
+    captured = {}
+    monkeypatch.setattr("kodra.credentials.set_credential", lambda name, secret: captured.update(name=name, secret=secret))
+    monkeypatch.setattr("kodra.providers.factory.get_credential", lambda name: None)
+    secret = "unit-test-secret-value"
+    response = client.post("/config", json={"provider": "gemini", "api_key": secret, "model": None})
+    assert response.status_code == 200
+    assert captured == {"name": "gemini", "secret": secret}
+    assert secret not in response.text
+    assert settings.model is None

@@ -38,6 +38,8 @@ export const PlanView: React.FC<PlanViewProps> = ({
   onTriggerRepair,
   isExecuting,
 }) => {
+  const diagnosis = typeof plan.metadata.diagnosis === "string" ? plan.metadata.diagnosis : "";
+  const repairError = typeof plan.metadata.error === "string" ? plan.metadata.error : "Step execution error";
   const getOpIcon = (op: OperationType) => {
     switch (op) {
       case "create_file":
@@ -77,12 +79,12 @@ export const PlanView: React.FC<PlanViewProps> = ({
       <div className="plan-header-card">
         <div className="plan-badge-row">
           <span className="plan-type-badge">
-            {plan.metadata?.is_repair ? "SELF-HEALING REPAIR PLAN" : "STRUCTURED EXECUTION PLAN"}
+            {plan.metadata.is_repair === true ? "SELF-HEALING REPAIR PLAN" : "STRUCTURED EXECUTION PLAN"}
           </span>
           <span className={`plan-status-badge ${plan.status}`}>
             {plan.status.toUpperCase()}
           </span>
-          {plan.metadata?.orchestration && (
+          {plan.metadata.orchestration === true && (
             <span className="plan-orchestration-badge">MULTI-AGENT COLLABORATION</span>
           )}
         </div>
@@ -90,10 +92,10 @@ export const PlanView: React.FC<PlanViewProps> = ({
         <h4 className="plan-task-title">{plan.task}</h4>
         <p className="plan-summary">{plan.summary}</p>
 
-        {plan.metadata?.diagnosis && (
+        {diagnosis && (
           <div className="diagnosis-box">
             <AlertTriangle size={14} color="#f59e0b" />
-            <span>{plan.metadata.diagnosis}</span>
+            <span>{diagnosis}</span>
           </div>
         )}
 
@@ -188,7 +190,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
           </p>
           <button
             className="healer-btn"
-            onClick={() => onTriggerRepair(failedStep.id, plan.metadata?.error || "Step execution error")}
+            onClick={() => onTriggerRepair(failedStep.id, repairError)}
           >
             <Wrench size={14} />
             <span>Generate Self-Healing Repair Plan</span>

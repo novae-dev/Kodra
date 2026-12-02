@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 import pytest
 from kodra.engine.executor import CommandExecutor
 
@@ -28,3 +30,12 @@ def test_secret_redaction(tmp_path, monkeypatch):
     res = executor.execute(f"echo {test_secret}")
     assert test_secret not in res.stdout
     assert "[REDACTED_SECRET]" in res.stdout
+
+
+def test_python_compound_command_keeps_shell_operators(tmp_path):
+    executor = CommandExecutor(tmp_path)
+    python = subprocess.list2cmdline([sys.executable])
+    res = executor.execute(f'{python} -c "print(\'first\')" && {python} -c "print(\'second\')"')
+    assert res.success
+    assert "first" in res.stdout
+    assert "second" in res.stdout

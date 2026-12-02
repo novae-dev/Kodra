@@ -3,14 +3,15 @@ from typing import Any, Dict, Optional
 import httpx
 from kodra.models.plan import ExecutionPlan, PlanStep
 from kodra.providers.base import BaseLLMProvider
-from kodra.providers.parser import PLAN_SYSTEM_PROMPT, parse_plan_json
+from kodra.providers.parser import PLAN_SYSTEM_PROMPT, parse_plan_json, render_project_context
+from kodra.providers.http import post_with_retry
 
 
 class AnthropicProvider(BaseLLMProvider):
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model: str = "claude-3-5-sonnet-20241022",
+        model: str = "claude-sonnet-5",
     ):
         self.api_key = api_key or ""
         self.model = model
@@ -38,13 +39,15 @@ class AnthropicProvider(BaseLLMProvider):
         }
 
         with httpx.Client(timeout=60.0) as client:
-            resp = client.post(f"{self.base_url}/messages", headers=headers, json=payload)
-            resp.raise_for_status()
+            resp = post_with_retry(client, f"{self.base_url}/messages", "Anthropic", headers=headers, json=payload, on_retry=getattr(self, "on_retry", None))
             data = resp.json()
-            return data["content"][0]["text"]
+            try:
+                return data["content"][0]["text"]
+            except (KeyError, IndexError, TypeError) as exc:
+                raise RuntimeError("Anthropic returned no usable message content") from exc
 
     def generate_plan(self, task: str, context: Dict[str, Any]) -> ExecutionPlan:
-        ctx_prompt = f"Workspace files: {context.get('project_files', [])[:50]}\nProject stack: {context.get('tech_stack', [])}"
+        ctx_prompt = render_project_context(context)
         content = self._call_api(f"Task: {task}\nContext:\n{ctx_prompt}")
         return parse_plan_json(content, task)
 
@@ -57,8 +60,8 @@ class AnthropicProvider(BaseLLMProvider):
     ) -> ExecutionPlan:
         prompt = (
             f"A step failed in the task '{task}'.\n"
-            f"Failed Step: {step.title} (Operation: {step.operation}, Command: {step.command}, Path: {step.path})\n"
-            f"Error Output:\n{error_output}\n"
+            f"Failed Step: {step.model_dump_json()}\nError Output:\n{error_output}\n"
+            f"Current project context:\n{render_project_context(context)}\n"
             f"Generate a repair ExecutionPlan containing only the steps to fix and retry."
         )
         content = self._call_api(prompt)
@@ -68,6 +71,6 @@ class AnthropicProvider(BaseLLMProvider):
 
     def chat(self, message: str, context: Dict[str, Any]) -> str:
         return self._call_api(
-            f"Context: {context}\nUser: {message}",
+            f"Context: {render_project_context(context)}\nUser: {message}",
             system_prompt="You are Kodra, an autonomous AI software engineering pair programmer.",
         )

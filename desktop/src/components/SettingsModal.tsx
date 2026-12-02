@@ -26,9 +26,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (isOpen) {
       KodraApi.getConfig()
         .then((cfg) => {
-          setProvider(cfg.provider || "mock");
-          setModel(cfg.model || "");
-          setOllamaHost(cfg.ollama_host || "http://localhost:11434");
+          setProvider(typeof cfg.provider === "string" ? cfg.provider : "mock");
+          setModel(typeof cfg.model === "string" ? cfg.model : "");
+          setOllamaHost(typeof cfg.ollama_host === "string" ? cfg.ollama_host : "http://localhost:11434");
         })
         .catch(() => {});
     }
@@ -41,20 +41,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setLoading(true);
     setStatusMsg(null);
     try {
-      const payload: Record<string, any> = {
+      const payload: Record<string, unknown> = {
         provider,
         model: model || null,
       };
-
-      if (provider === "openai" && apiKey) {
-        payload.openai_api_key = apiKey;
-      } else if (provider === "anthropic" && apiKey) {
-        payload.anthropic_api_key = apiKey;
-      } else if (provider === "gemini" && apiKey) {
-        payload.gemini_api_key = apiKey;
-      } else if (provider === "groq" && apiKey) {
-        payload.groq_api_key = apiKey;
-      } else if (provider === "ollama") {
+      if (provider !== "mock" && provider !== "ollama" && apiKey) {
+        payload.api_key = apiKey;
+      }
+      if (provider === "ollama") {
         payload.ollama_host = ollamaHost;
       }
 
@@ -65,8 +59,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onClose();
         setStatusMsg(null);
       }, 700);
-    } catch (err: any) {
-      setStatusMsg(`Error: ${err.message}`);
+    } catch (err: unknown) {
+      setStatusMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setLoading(false);
     }
@@ -93,10 +87,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onChange={(e) => setProvider(e.target.value)}
           >
             <option value="mock">Local Mock Provider (Built-in, zero keys needed)</option>
-            <option value="openai">OpenAI (GPT-4o, GPT-4o-mini)</option>
-            <option value="anthropic">Anthropic (Claude 3.5 Sonnet)</option>
-            <option value="gemini">Google Gemini (Gemini 2.5 Flash, 1.5 Pro)</option>
-            <option value="groq">Groq (Llama-3.3-70B Fast Inference)</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="opencode">OpenCode Zen</option>
+            <option value="groq">Groq</option>
             <option value="ollama">Ollama (Local Models)</option>
           </select>
 
@@ -110,7 +106,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="text-input"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder="Leave blank to use environment variable"
+                placeholder="Leave blank to keep the saved key or use an environment variable"
+                autoComplete="new-password"
               />
             </>
           )}
@@ -126,6 +123,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 placeholder="http://localhost:11434"
               />
             </>
+          )}
+
+          {provider !== "mock" && provider !== "ollama" && (
+            <button
+              type="button"
+              className="btn secondary"
+              onClick={async () => {
+                setLoading(true);
+                setStatusMsg(null);
+                try {
+                  await KodraApi.updateConfig({ provider, remove_api_key: true });
+                  setApiKey("");
+                  setStatusMsg("Saved credential removed. An environment variable may still provide a key.");
+                } catch (err: unknown) {
+                  setStatusMsg(`Error: ${err instanceof Error ? err.message : String(err)}`);
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              disabled={loading}
+            >
+              Remove saved credential
+            </button>
           )}
 
           <label className="input-label">Custom Model Override (optional):</label>

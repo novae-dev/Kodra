@@ -28,8 +28,8 @@ export const WorkspaceModal: React.FC<WorkspaceModalProps> = ({
     try {
       await onSwitchWorkspace(pathInput.trim());
       onClose();
-    } catch (err: any) {
-      setError(err.message || "Failed to switch workspace");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to switch workspace");
     } finally {
       setLoading(false);
     }
